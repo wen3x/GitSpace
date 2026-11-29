@@ -17,4 +17,6 @@ urlpatterns = [
         SpectacularSwaggerView.as_view(url_name="schema"),
         name="swagger-ui",
     ),
+    # Account management
+    path("auth/", include("users.urls")),
 ]
