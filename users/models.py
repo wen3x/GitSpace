@@ -8,15 +8,13 @@ from .managers import CaseInsensitiveUserManager
 
 
 class User(AbstractUser):
-
     username = models.CharField(
         max_length=30,
         validators=[
             RegexValidator(
                 regex=r"^[a-zA-Z0-9-]+$",
                 message=(
-                    "Username can contain only Latin letters, "
-                    "numbers and hyphens."
+                    "Username can contain only Latin letters, numbers and hyphens."
                 ),
             ),
         ],
@@ -53,9 +51,7 @@ class User(AbstractUser):
                 name="unique_username_ci",
             ),
             models.CheckConstraint(
-                condition=Q(
-                    username__regex=r"^[a-zA-Z0-9-]+$"
-                ),
+                condition=Q(username__regex=r"^[a-zA-Z0-9-]+$"),
                 name="username_valid_characters",
             ),
         ]
