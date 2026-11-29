@@ -57,6 +57,7 @@ jobs:
 
       - name: Run tests
         env:
+          SECRET_KEY: "django-insecure-ci-test-key-not-for-production"
           DB_NAME: gitspace_test
           DB_USER: postgres
           DB_PASSWORD: postgres
