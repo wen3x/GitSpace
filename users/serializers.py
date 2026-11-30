@@ -33,7 +33,11 @@ class RegisterSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data, is_active=False)
+        return User.objects.create_user(
+            **validated_data,
+            is_active=True,
+            is_email_verified=False,
+        )
 
 
 class VerifyEmailSerializer(serializers.Serializer):

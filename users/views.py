@@ -2,7 +2,10 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from rest_framework import status
 from rest_framework.generics import GenericAPIView
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .serializers import (
     RegisterSerializer,
@@ -10,9 +13,36 @@ from .serializers import (
     VerifyEmailSerializer,
 )
 from .tasks import send_verification_email
+from .throttles import (
+    LoginRateThrottle,
+    LogoutRateThrottle,
+    RefreshRateThrottle,
+)
 from .tokens import verify_verification_token
 
 User = get_user_model()
+
+
+class LoginView(TokenObtainPairView):
+    throttle_classes = [LoginRateThrottle]
+
+
+class RefreshView(TokenRefreshView):
+    throttle_classes = [RefreshRateThrottle]
+
+
+class LogoutView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [LogoutRateThrottle]
+
+    def post(self, request):
+        refresh_token = request.data.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {"detail": "Refresh token is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
 
 class RegisterView(GenericAPIView):
