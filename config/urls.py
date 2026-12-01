@@ -6,17 +6,13 @@ from drf_spectacular.views import (
 )
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
-    # API v1
-    path("api/v1/", include("config.api_urls")),
-    # OpenAPI Schema
+    # OpenAPI
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    # Swagger UI
     path(
         "api/docs/",
         SpectacularSwaggerView.as_view(url_name="schema"),
         name="swagger-ui",
     ),
-    # Account management
-    path("auth/", include("users.urls")),
+    path("admin/", admin.site.urls),
+    path("api/", include("config.api_urls")),
 ]
