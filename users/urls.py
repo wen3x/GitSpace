@@ -1,6 +1,9 @@
 from django.urls import include, path
 
 from .views import (
+    ChangeEmailView,
+    ChangePasswordView,
+    ConfirmEmailChangeView,
     LoginView,
     LogoutView,
     RefreshView,
@@ -21,6 +24,21 @@ urlpatterns = [
     path("login/", LoginView.as_view(), name="login"),
     path("refresh/", RefreshView.as_view(), name="refresh"),
     path("logout/", LogoutView.as_view(), name="logout"),
+    path(
+        "change-password/",
+        ChangePasswordView.as_view(),
+        name="change-password",
+    ),
+    path(
+        "change-email/",
+        ChangeEmailView.as_view(),
+        name="change-email",
+    ),
+    path(
+        "confirm-email-change/",
+        ConfirmEmailChangeView.as_view(),
+        name="confirm-email-change",
+    ),
     # Profiles
     path("", include("users.api_urls")),
 ]

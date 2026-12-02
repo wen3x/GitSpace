@@ -1,0 +1,1 @@
+![Not my cat](sticker.webp)

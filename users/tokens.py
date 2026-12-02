@@ -14,3 +14,25 @@ def verify_verification_token(token):
         return None
 
     return user_id
+
+
+def generate_email_change_token(user, new_email):
+    return signing.dumps(
+        {
+            "user_id": user.pk,
+            "current_email": user.email,
+            "new_email": new_email,
+        },
+        salt="users.email_change",
+    )
+
+
+def verify_email_change_token(token):
+    try:
+        return signing.loads(
+            token,
+            salt="users.email_change",
+            max_age=86400,
+        )
+    except signing.BadSignature:
+        return None

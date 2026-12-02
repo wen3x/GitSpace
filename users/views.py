@@ -1,4 +1,4 @@
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth import login as django_login
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
@@ -8,25 +8,39 @@ from rest_framework.generics import (
     RetrieveAPIView,
     RetrieveUpdateAPIView,
 )
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.token_blacklist.models import (
+    BlacklistedToken,
+    OutstandingToken,
+)
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .serializers import (
+    ChangeEmailSerializer,
+    ChangePasswordSerializer,
+    ConfirmEmailChangeSerializer,
     RegisterSerializer,
     ResendVerificationSerializer,
     UserProfileSerializer,
     UserProfileUpdateSerializer,
     VerifyEmailSerializer,
 )
-from .tasks import send_verification_email
+from .tasks import (
+    send_email_change_confirmation,
+    send_verification_email,
+)
 from .throttles import (
     LoginRateThrottle,
     LogoutRateThrottle,
     RefreshRateThrottle,
 )
-from .tokens import verify_verification_token
+from .tokens import (
+    verify_email_change_token,
+    verify_verification_token,
+)
 
 User = get_user_model()
 
@@ -65,6 +79,8 @@ class LogoutView(APIView):
 
 
 class RegisterView(GenericAPIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
     serializer_class = RegisterSerializer
 
     def post(self, request, *args, **kwargs):
@@ -110,6 +126,8 @@ class RegisterView(GenericAPIView):
 
 
 class VerifyEmailView(GenericAPIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
     serializer_class = VerifyEmailSerializer
 
     def post(self, request):
@@ -179,10 +197,12 @@ class ResendVerificationView(GenericAPIView):
 
 
 class MyProfileView(RetrieveUpdateAPIView):
+    serializer_class = UserProfileUpdateSerializer
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_serializer_class(self):
-        if self.request.method == "PATCH":
+        if self.request.method in ["PATCH", "PUT"]:
             return UserProfileUpdateSerializer
         return UserProfileSerializer
 
@@ -199,4 +219,123 @@ class PublicUserProfileView(RetrieveAPIView):
             User,
             username__iexact=self.kwargs["username"],
             is_active=True,
+        )
+
+
+class ChangePasswordView(GenericAPIView):
+    serializer_class = ChangePasswordSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = request.user
+        user.set_password(serializer.validated_data["new_password"])
+        user.save(update_fields=["password"])
+
+        # Invalidate all outstanding refresh tokens.
+        outstanding_tokens = OutstandingToken.objects.filter(user=user)
+
+        for token in outstanding_tokens:
+            BlacklistedToken.objects.get_or_create(token=token)
+
+        # Keep the current Django session authenticated.
+        update_session_auth_hash(request._request, user)
+
+        return Response(
+            {"detail": "Password successfully changed."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ChangeEmailView(GenericAPIView):
+    serializer_class = ChangeEmailSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        new_email = serializer.validated_data["new_email"]
+        user = request.user
+
+        transaction.on_commit(
+            lambda: send_email_change_confirmation.delay(
+                user.pk,
+                new_email,
+            )
+        )
+
+        return Response(
+            {"detail": ("If the request is valid, a confirmation email will be sent.")},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class ConfirmEmailChangeView(GenericAPIView):
+    serializer_class = ConfirmEmailChangeSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        payload = verify_email_change_token(serializer.validated_data["token"])
+
+        if payload is None:
+            return Response(
+                {"detail": "Invalid or expired token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if payload.get("user_id") != request.user.pk:
+            return Response(
+                {"detail": "Invalid or expired token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        new_email = payload.get("new_email")
+        current_email = payload.get("current_email")
+
+        if not new_email or not current_email:
+            return Response(
+                {"detail": "Invalid or expired token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                user = User.objects.select_for_update().get(pk=request.user.pk)
+
+                # Prevent reuse of an old confirmation token.
+                if user.email.casefold() != current_email.casefold():
+                    return Response(
+                        {"detail": "Invalid or expired token."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                if (
+                    User.objects.filter(email__iexact=new_email)
+                    .exclude(pk=user.pk)
+                    .exists()
+                ):
+                    return Response(
+                        {"detail": "This email is already in use."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                user.email = new_email
+                user.is_email_verified = True
+                user.save(update_fields=["email", "is_email_verified"])
+
+        except IntegrityError:
+            return Response(
+                {"detail": "This email is already in use."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {"detail": "Email successfully changed."},
+            status=status.HTTP_200_OK,
         )

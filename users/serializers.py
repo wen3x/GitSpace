@@ -61,3 +61,47 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("avatar", "bio")
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+
+    def validate_current_password(self, value):
+        user = self.context["request"].user
+
+        if not user.check_password(value):
+            raise serializers.ValidationError("Current password is incorrect.")
+
+        return value
+
+    def validate_new_password(self, value):
+        user = self.context["request"].user
+
+        if value == self.initial_data.get("current_password"):
+            raise serializers.ValidationError(
+                "New password must differ from the current password."
+            )
+
+        validate_password(value, user=user)
+        return value
+
+
+class ChangeEmailSerializer(serializers.Serializer):
+    new_email = serializers.EmailField()
+
+    def validate_new_email(self, value):
+        user = self.context["request"].user
+        value = value.strip()
+
+        if value.casefold() == user.email.casefold():
+            raise serializers.ValidationError("This is already your current email.")
+
+        if User.objects.filter(email__iexact=value).exclude(pk=user.pk).exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+
+        return value
+
+
+class ConfirmEmailChangeSerializer(serializers.Serializer):
+    token = serializers.CharField()
