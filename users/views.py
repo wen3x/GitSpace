@@ -20,10 +20,17 @@ from rest_framework_simplejwt.token_blacklist.models import (
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from .models import PersonalAccessToken
+from .personal_tokens import (
+    create_personal_access_token,
+    revoke_personal_access_token,
+)
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
     ConfirmEmailChangeSerializer,
+    PersonalAccessTokenCreateSerializer,
+    PersonalAccessTokenSerializer,
     RegisterSerializer,
     ResendVerificationSerializer,
     UserProfileSerializer,
@@ -357,3 +364,64 @@ class ConfirmEmailChangeView(GenericAPIView):
             {"detail": "Email successfully changed."},
             status=status.HTTP_200_OK,
         )
+
+
+class PersonalAccessTokenListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = PersonalAccessTokenCreateSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        tokens = PersonalAccessToken.objects.filter(
+            user=request.user,
+        )
+
+        serializer = PersonalAccessTokenSerializer(
+            tokens,
+            many=True,
+        )
+
+        return Response(serializer.data)
+
+    def post(self, request):
+        serializer = PersonalAccessTokenCreateSerializer(
+            data=request.data,
+        )
+        serializer.is_valid(raise_exception=True)
+
+        token, raw_token = create_personal_access_token(
+            user=request.user,
+            name=serializer.validated_data["name"],
+            scopes=serializer.validated_data["scopes"],
+            expires_at=serializer.validated_data.get("expires_at"),
+        )
+
+        return Response(
+            {
+                "token": raw_token,
+                "access_token": PersonalAccessTokenSerializer(token).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class PersonalAccessTokenRevokeView(APIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = PersonalAccessTokenCreateSerializer
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        token = PersonalAccessToken.objects.filter(
+            pk=pk,
+            user=request.user,
+        ).first()
+
+        if token is None:
+            return Response(
+                {"detail": "Token not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        revoke_personal_access_token(token)
+
+        return Response(status=status.HTTP_204_NO_CONTENT)

@@ -6,6 +6,8 @@ from .views import (
     ConfirmEmailChangeView,
     LoginView,
     LogoutView,
+    PersonalAccessTokenListCreateView,
+    PersonalAccessTokenRevokeView,
     RefreshView,
     RegisterView,
     ResendVerificationView,
@@ -38,6 +40,17 @@ urlpatterns = [
         "confirm-email-change/",
         ConfirmEmailChangeView.as_view(),
         name="confirm-email-change",
+    ),
+    # Personal Tokens
+    path(
+        "tokens/",
+        PersonalAccessTokenListCreateView.as_view(),
+        name="personal-token-list-create",
+    ),
+    path(
+        "tokens/<int:pk>/",
+        PersonalAccessTokenRevokeView.as_view(),
+        name="personal-token-revoke",
     ),
     # Profiles
     path("", include("users.api_urls")),

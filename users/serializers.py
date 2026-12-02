@@ -4,6 +4,8 @@ from rest_framework import serializers
 
 from users.validators import validate_reversed_username
 
+from .models import PersonalAccessToken
+
 User = get_user_model()
 
 
@@ -105,3 +107,36 @@ class ChangeEmailSerializer(serializers.Serializer):
 
 class ConfirmEmailChangeSerializer(serializers.Serializer):
     token = serializers.CharField()
+
+
+class PersonalAccessTokenCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+
+    scopes = serializers.MultipleChoiceField(
+        choices=[(scope, scope) for scope in PersonalAccessToken.SCOPES],
+        allow_empty=False,
+    )
+
+    expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+    )
+
+    def validate_scopes(self, value):
+        return list(value)
+
+
+class PersonalAccessTokenSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PersonalAccessToken
+        fields = (
+            "id",
+            "name",
+            "prefix",
+            "scopes",
+            "expires_at",
+            "last_used_at",
+            "revoked_at",
+            "created_at",
+        )
+        read_only_fields = fields
