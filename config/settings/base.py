@@ -133,7 +133,7 @@ CELERY_RESULT_SERIALIZER = "json"
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
+    # "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
     "DEFAULT_PAGINATION_CLASS": "config.pagination.DefaultPagination",
     "PAGE_SIZE": 30,
     "DEFAULT_THROTTLE_CLASSES": [
