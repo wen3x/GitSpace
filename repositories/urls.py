@@ -2,22 +2,26 @@ from django.urls import path
 
 from .views import (
     CreateRepository,
+    RepositoryDelete,
     RepositoryDetail,
     RepositoryList,
     RepositoryUpdate,
 )
 
 urlpatterns = [
-    path("create-repo/", CreateRepository.as_view(), name="CreateRepo"),
-    path("repositories/", RepositoryList.as_view(), name="RepoList"),
+    path("new/", CreateRepository.as_view(), name="CreateRepo"),
+    path("repos/", RepositoryList.as_view(), name="RepoList"),
     path(
-        "<str:username>/<str:repo_name>/",
-        RepositoryDetail.as_view(),
-        name="repository-detail",
+        "<str:username>/<str:repo_name>/", RepositoryDetail.as_view(), name="RepoDetail"
     ),
     path(
         "<str:username>/<str:repo_name>/edit/",
         RepositoryUpdate.as_view(),
-        name="repository-update",
+        name="RepoUpdate",
+    ),
+    path(
+        "<str:username>/<str:repo_name>/delete/",
+        RepositoryDelete.as_view(),
+        name="RepoDelete",
     ),
 ]

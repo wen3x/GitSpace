@@ -1,6 +1,8 @@
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework.generics import (
     CreateAPIView,
+    DestroyAPIView,
     ListAPIView,
     RetrieveAPIView,
     UpdateAPIView,
@@ -56,3 +58,21 @@ class RepositoryUpdate(UpdateAPIView):
             name=self.kwargs["repo_name"],
             deleted_at__isnull=True,
         )
+
+
+class RepositoryDelete(DestroyAPIView):
+    serializer_class = RepositorySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        return get_object_or_404(
+            Repository,
+            owner=self.request.user,
+            owner__username=self.kwargs["username"],
+            name=self.kwargs["repo_name"],
+            deleted_at__isnull=True,
+        )
+
+    def perform_destroy(self, instance):
+        instance.deleted_at = timezone.now()
+        instance.save(update_fields=["deleted_at"])
