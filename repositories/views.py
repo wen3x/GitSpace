@@ -38,12 +38,14 @@ class RepositoryDetail(RetrieveAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
-        return get_object_or_404(
+        obj = get_object_or_404(
             Repository,
-            owner__username=self.kwargs["username"],
-            name=self.kwargs["repo_name"],
+            owner__username__iexact=self.kwargs["username"],
+            name__iexact=self.kwargs["repo_name"],
             deleted_at__isnull=True,
         )
+        self.check_object_permissions(self.request, obj)
+        return obj
 
 
 class RepositoryUpdate(UpdateAPIView):
@@ -51,13 +53,15 @@ class RepositoryUpdate(UpdateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
-        return get_object_or_404(
+        obj = get_object_or_404(
             Repository,
             owner=self.request.user,
-            owner__username=self.kwargs["username"],
-            name=self.kwargs["repo_name"],
+            owner__username__iexact=self.kwargs["username"],
+            name__iexact=self.kwargs["repo_name"],
             deleted_at__isnull=True,
         )
+        self.check_object_permissions(self.request, obj)
+        return obj
 
 
 class RepositoryDelete(DestroyAPIView):
@@ -65,13 +69,15 @@ class RepositoryDelete(DestroyAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
-        return get_object_or_404(
+        obj = get_object_or_404(
             Repository,
             owner=self.request.user,
-            owner__username=self.kwargs["username"],
-            name=self.kwargs["repo_name"],
+            owner__username__iexact=self.kwargs["username"],
+            name__iexact=self.kwargs["repo_name"],
             deleted_at__isnull=True,
         )
+        self.check_object_permissions(self.request, obj)
+        return obj
 
     def perform_destroy(self, instance):
         instance.deleted_at = timezone.now()
