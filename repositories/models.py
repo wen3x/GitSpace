@@ -70,3 +70,31 @@ class Repository(models.Model):
 
     def __str__(self):
         return f"{self.owner.username}/{self.name}"
+
+
+class CollaboratorRole(models.TextChoices):
+    READ = "READ", "Read"
+    WRITE = "WRITE", "Write"
+    ADMIN = "ADMIN", "Admin"
+
+
+class Collaborator(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="collaborators"
+    )
+
+    repository = models.ForeignKey(
+        Repository,
+        on_delete=models.CASCADE,
+    )
+
+    role = models.CharField(
+        max_length=5, choices=CollaboratorRole.choices, default=CollaboratorRole.READ
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["repository", "user"], name="unique_repository_collaborator"
+            )
+        ]
