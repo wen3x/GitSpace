@@ -1,5 +1,7 @@
+from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.generics import (
     CreateAPIView,
     DestroyAPIView,
@@ -8,9 +10,18 @@ from rest_framework.generics import (
     UpdateAPIView,
 )
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from .models import Repository
-from .serializers import RepositorySerializer
+from .models import Collaborator, Repository
+from .permissions import can_admin
+from .serializers import (
+    AddCollaboratorSerializer,
+    CollaboratorSerializer,
+    RepositorySerializer,
+)
+
+User = get_user_model
 
 
 class CreateRepository(CreateAPIView):
@@ -82,3 +93,83 @@ class RepositoryDelete(DestroyAPIView):
     def perform_destroy(self, instance):
         instance.deleted_at = timezone.now()
         instance.save(update_fields=["deleted_at"])
+
+
+class RepositoryCollaborators(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_repository(self, username, repo_name):
+        return get_object_or_404(
+            Repository,
+            owner__username__iexact=username,
+            name__iexact=repo_name,
+            deleted_at__isnull=True,
+        )
+
+    def get(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+
+        collaborators = Collaborator.objects.filter(
+            repository=repository
+        ).select_related("user")
+
+        return Response(CollaboratorSerializer(collaborators, many=True).data)
+
+    def post(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+
+        if not can_admin(request.user, repository):
+            return Response(
+                {"detail": "Permission denied"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = AddCollaboratorSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = serializer.validated_data["username"]
+        role = serializer.validated_data["role"]
+
+        if user == repository.owner:
+            return Response(
+                {"detail": "Repository owner cannot be a collaborator"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        collaborator, created = Collaborator.objects.update_or_create(
+            repository=repository,
+            user=user,
+            defaults={"role": role},
+        )
+
+        return Response(
+            CollaboratorSerializer(collaborator).data,
+            status=(status.HTTP_201_CREATED if created else status.HTTP_200_OK),
+        )
+
+    def delete(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+
+        if not can_admin(request.user, repository):
+            return Response(
+                {"detail": "Permission denied"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = AddCollaboratorSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = serializer.validated_data["username"]
+
+        deleted, _ = Collaborator.objects.filter(
+            repository=repository,
+            user=user,
+        ).delete()
+
+        if not deleted:
+            return Response(
+                {"detail": "Collaborator not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)

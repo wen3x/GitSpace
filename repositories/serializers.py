@@ -1,6 +1,9 @@
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from .models import Repository
+from .models import Collaborator, Repository
+
+User = get_user_model()
 
 
 class RepositorySerializer(serializers.ModelSerializer):
@@ -13,3 +16,25 @@ class RepositorySerializer(serializers.ModelSerializer):
             "default_branch",
             "is_archived",
         ]
+
+
+class CollaboratorSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(
+        source="user.username",
+        read_only=True,
+    )
+
+    class Meta:
+        model = Collaborator
+        fields = ["id", "username", "role"]
+
+
+class AddCollaboratorSerializer(serializers.Serializer):
+    username = serializers.CharField()
+    role = serializers.ChoiceField(choices=["READ", "WRITE", "ADMIN"], default="READ")
+
+    def validate_username(self, value):
+        try:
+            return User.objects.get(username__iexact=value)
+        except User.DoesNotExist:
+            raise serializers.ValidationError("Users not found") from None
