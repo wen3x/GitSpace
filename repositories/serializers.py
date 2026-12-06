@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from .models import Collaborator, Repository
+from .validators import validate_topics
 
 User = get_user_model()
 
@@ -12,6 +13,7 @@ class RepositorySerializer(serializers.ModelSerializer):
         required=False,
         allow_empty=True,
         max_length=20,
+        validators=[validate_topics],
     )
 
     stars_count = serializers.IntegerField(read_only=True, default=0)
