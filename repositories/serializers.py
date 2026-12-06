@@ -7,6 +7,15 @@ User = get_user_model()
 
 
 class RepositorySerializer(serializers.ModelSerializer):
+    topics = serializers.ListField(
+        child=serializers.CharField(max_length=35),
+        required=False,
+        allow_empty=True,
+        max_length=20,
+    )
+
+    stars_count = serializers.IntegerField(read_only=True, default=0)
+
     class Meta:
         model = Repository
         fields = [
@@ -15,6 +24,8 @@ class RepositorySerializer(serializers.ModelSerializer):
             "visibility",
             "default_branch",
             "is_archived",
+            "topics",
+            "stars_count",
         ]
         read_only_fields = ["is_archived"]
 

@@ -23,3 +23,21 @@ def validate_repository_name(value):
             "Repository name cannot end with '.git'.",
             code="invalid_repository_name",
         )
+
+
+def validate_topics(value):
+    if len(value) > 20:
+        raise ValidationError("A repository can have at most 20 topics.")
+
+    for topic in value:
+        if not isinstance(topic, str):
+            raise ValidationError("Each topic must be a string.")
+
+        if not topic:
+            raise ValidationError("Topics cannot be empty.")
+
+        if topic != topic.lower():
+            raise ValidationError("Topics must be lowercase.")
+
+        if len(topic) > 35:
+            raise ValidationError("Each topic must be at most 35 characters long.")

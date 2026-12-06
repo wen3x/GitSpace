@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -16,7 +17,7 @@ from rest_framework.views import APIView
 
 from users.permissions import HasTokenScope
 
-from .models import Collaborator, Repository
+from .models import Collaborator, Repository, Star
 from .permissions import Repo_Permission, can_admin, can_read
 from .serializers import (
     AddCollaboratorSerializer,
@@ -335,3 +336,87 @@ class RepositoryCollaborators(APIView):
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RepositoryStar(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_repository(self, username, repo_name):
+        repository = get_object_or_404(
+            Repository.objects.filter(deleted_at__isnull=True),
+            owner__username=username,
+            name=repo_name,
+        )
+
+        if not can_read(self.request.user, repository):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("You do not have access to this repository.")
+
+        return repository
+
+    def get(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+        starred = Star.objects.filter(
+            user=request.user,
+            repository=repository,
+        ).exists()
+
+        return Response({"starred": starred})
+
+    def post(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+
+        Star.objects.get_or_create(
+            user=request.user,
+            repository=repository,
+        )
+
+        repository = Repository.objects.annotate(
+            stars_count=Count("stars"),
+        ).get(pk=repository.pk)
+
+        return Response(
+            {
+                "starred": True,
+                "stars_count": repository.stars_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, username, repo_name):
+        repository = self.get_repository(username, repo_name)
+
+        Star.objects.filter(
+            user=request.user,
+            repository=repository,
+        ).delete()
+
+        repository = Repository.objects.annotate(
+            stars_count=Count("stars"),
+        ).get(pk=repository.pk)
+
+        return Response(
+            {
+                "starred": False,
+                "stars_count": repository.stars_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StarredRepositories(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        repositories = (
+            Repository.objects.filter(
+                stars__user=request.user,
+                deleted_at__isnull=True,
+            )
+            .annotate(stars_count=Count("stars"))
+            .order_by("-created_at")
+        )
+
+        serializer = RepositorySerializer(repositories, many=True)
+        return Response(serializer.data)
