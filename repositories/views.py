@@ -63,13 +63,12 @@ class RepositoryDetail(RetrieveAPIView):
 
 class RepositoryUpdate(UpdateAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated, HasTokenScope]
+    permission_classes = [IsAuthenticated, HasTokenScope, Repo_Permission]
     required_scope = "repo:write"
 
     def get_object(self):
         obj = get_object_or_404(
             Repository,
-            owner=self.request.user,
             owner__username__iexact=self.kwargs["username"],
             name__iexact=self.kwargs["repo_name"],
             deleted_at__isnull=True,
