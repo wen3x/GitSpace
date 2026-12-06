@@ -2,10 +2,12 @@ import hashlib
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from rest_framework.test import APIRequestFactory, APITestCase
+from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
+from repositories.models import Repository
 from users.authentication import PersonalAccessTokenAuthentication
 from users.models import PersonalAccessToken
 from users.permissions import HasTokenScope
@@ -377,3 +379,37 @@ class PersonalAccessTokenAPITests(APITestCase):
         response = self.client.delete("/api/tokens/999999/")
 
         self.assertEqual(response.status_code, 404)
+
+
+@pytest.mark.django_db
+def test_read_only_token_cannot_patch_repository():
+    User = get_user_model()
+
+    owner = User.objects.create_user(
+        username="tokenowner",
+        email="token_owner@example.com",
+        password="test-password-123",
+    )
+
+    repository = Repository.objects.create(
+        owner=owner,
+        name="test-repository",
+        description="Original description",
+    )
+
+    _, raw_token = create_personal_access_token(
+        user=owner,
+        name="Read only",
+        scopes=["repo:read"],
+    )
+
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw_token}")
+
+    response = client.patch(
+        f"/api/{owner.username}/{repository.name}/edit/",
+        {"description": "Should not be changed"},
+        format="json",
+    )
+
+    assert response.status_code == 403

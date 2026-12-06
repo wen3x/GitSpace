@@ -13,15 +13,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from users.permissions import HasTokenScope
+
 from .models import Collaborator, Repository
-from .permissions import can_admin
+from .permissions import Repo_Permission, can_admin, can_read
 from .serializers import (
     AddCollaboratorSerializer,
     CollaboratorSerializer,
     RepositorySerializer,
 )
 
-User = get_user_model
+User = get_user_model()
 
 
 class CreateRepository(CreateAPIView):
@@ -46,7 +48,7 @@ class RepositoryList(ListAPIView):
 
 class RepositoryDetail(RetrieveAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [Repo_Permission]
 
     def get_object(self):
         obj = get_object_or_404(
@@ -61,7 +63,8 @@ class RepositoryDetail(RetrieveAPIView):
 
 class RepositoryUpdate(UpdateAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:write"
 
     def get_object(self):
         obj = get_object_or_404(
@@ -82,12 +85,16 @@ class RepositoryDelete(DestroyAPIView):
     def get_object(self):
         obj = get_object_or_404(
             Repository,
-            owner=self.request.user,
             owner__username__iexact=self.kwargs["username"],
             name__iexact=self.kwargs["repo_name"],
             deleted_at__isnull=True,
         )
-        self.check_object_permissions(self.request, obj)
+
+        if obj.owner_id != self.request.user.id:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("Only the owner can delete this repository")
+
         return obj
 
     def perform_destroy(self, instance):
@@ -108,6 +115,12 @@ class RepositoryCollaborators(APIView):
 
     def get(self, request, username, repo_name):
         repository = self.get_repository(username, repo_name)
+
+        if not can_read(request.user, repository):
+            return Response(
+                {"detail": "Permission denied"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         collaborators = Collaborator.objects.filter(
             repository=repository
