@@ -154,9 +154,16 @@ def test_collaborator_cannot_delete_repository(users, repository, clients, role)
 def test_owner_can_soft_delete_repository(users, repository, clients):
     clients.force_authenticate(user=users["owner"])
 
-    response = clients.delete(f"{repo_url(repository)}delete/")
+    response = clients.delete(
+        f"{repo_url(repository)}delete/",
+        {
+            "confirmation": f"{repository.owner.username}/{repository.name}",
+        },
+        format="json",
+    )
 
     assert response.status_code == 204
+
     repository.refresh_from_db()
     assert repository.deleted_at is not None
 
@@ -193,3 +200,236 @@ def test_repositorty_name_lookup_is_case_insensitive(users, repository, clients)
     response = clients.get(f"/api/{users['owner'].username}/gItSpAcE/")
 
     assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_archived_repository_is_read_only(api_client, repository, user):
+    repository.is_archived = True
+    repository.save(update_fields=["is_archived"])
+
+    api_client.force_authenticate(user=user)
+
+    api_client.patch(
+        f"/api/{repository.owner.username}/{repository.name}/edit/",
+        {"description": "Should not update"},
+        format="json",
+    )
+
+    repository.refresh_from_db()
+
+
+def test_owner_can_archive_repository(users, repository, clients):
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.post(f"{repo_url(repository)}archive/")
+
+    assert response.status_code == 200
+    repository.refresh_from_db()
+    assert repository.is_archived is True
+
+
+def test_admin_can_unarchive_repository(users, repository, clients):
+    repository.is_archived = True
+    repository.save(update_fields=["is_archived"])
+    add_collaborator(repository, users["admin"], CollaboratorRole.ADMIN)
+
+    clients.force_authenticate(user=users["admin"])
+
+    response = clients.delete(f"{repo_url(repository)}archive/")
+
+    assert response.status_code == 200
+    repository.refresh_from_db()
+    assert repository.is_archived is False
+
+
+def test_write_collaborator_cannot_archive_repository(users, repository, clients):
+    add_collaborator(repository, users["write"], CollaboratorRole.WRITE)
+    clients.force_authenticate(user=users["write"])
+
+    response = clients.post(f"{repo_url(repository)}archive/")
+
+    assert response.status_code == 403
+    repository.refresh_from_db()
+    assert repository.is_archived is False
+
+
+def test_archived_repository_is_read_only_second(users, repository, clients):
+    repository.is_archived = True
+    repository.save(update_fields=["is_archived"])
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.patch(
+        f"{repo_url(repository)}edit/",
+        {"description": "Should not update"},
+        format="json",
+    )
+
+    repository.refresh_from_db()
+    assert response.status_code == 403
+    assert repository.description != "Should not update"
+
+
+def test_archived_repository_collaborators_cannot_be_modified(
+    users, repository, clients
+):
+    clients.force_authenticate(user=users["owner"])
+    repository.is_archived = True
+    repository.save(update_fields=["is_archived"])
+
+    response = clients.post(
+        f"{repo_url(repository)}collaborators/",
+        {"username": "read", "role": "READ"},
+        format="json",
+    )
+
+    assert response.status_code == 403
+    assert not Collaborator.objects.filter(
+        repository=repository,
+        user=users["read"],
+    ).exists()
+
+
+def test_owner_can_transfer_repository(users, repository, clients):
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.post(
+        f"{repo_url(repository)}transfer/",
+        {
+            "new_owner": users["admin"].username,
+            "confirmation": repository.name,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200
+
+    repository.refresh_from_db()
+    assert repository.owner == users["admin"]
+    assert repository.name == "GitSpace"
+
+
+def test_transfer_requires_exact_repository_name(users, repository, clients):
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.post(
+        f"{repo_url(repository)}transfer/",
+        {
+            "new_owner": users["admin"].username,
+            "confirmation": "gitspace",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+
+    repository.refresh_from_db()
+    assert repository.owner == users["owner"]
+
+
+def test_non_owner_cannot_transfer_repository(users, repository, clients):
+    add_collaborator(repository, users["admin"], CollaboratorRole.ADMIN)
+    clients.force_authenticate(user=users["admin"])
+
+    response = clients.post(
+        f"{repo_url(repository)}transfer/",
+        {
+            "new_owner": users["write"].username,
+            "confirmation": repository.name,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 403
+
+    repository.refresh_from_db()
+    assert repository.owner == users["owner"]
+
+
+def test_transfer_rejects_name_conflict(users, repository, clients):
+    Repository.objects.create(
+        owner=users["admin"],
+        name=repository.name,
+    )
+
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.post(
+        f"{repo_url(repository)}transfer/",
+        {
+            "new_owner": users["admin"].username,
+            "confirmation": repository.name,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 409
+
+    repository.refresh_from_db()
+    assert repository.owner == users["owner"]
+
+
+def test_archived_repository_cannot_be_transferred(users, repository, clients):
+    repository.is_archived = True
+    repository.save(update_fields=["is_archived"])
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.post(
+        f"{repo_url(repository)}transfer/",
+        {
+            "new_owner": users["admin"].username,
+            "confirmation": repository.name,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 403
+
+    repository.refresh_from_db()
+    assert repository.owner == users["owner"]
+
+
+def test_delete_requires_exact_full_name(users, repository, clients):
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.delete(
+        f"{repo_url(repository)}delete/",
+        {"confirmation": "owner/gitspace"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+
+    repository.refresh_from_db()
+    assert repository.deleted_at is None
+
+
+def test_delete_requires_confirmation(users, repository, clients):
+    clients.force_authenticate(user=users["owner"])
+
+    response = clients.delete(
+        f"{repo_url(repository)}delete/",
+        format="json",
+    )
+
+    assert response.status_code == 400
+
+    repository.refresh_from_db()
+    assert repository.deleted_at is None
+
+
+def test_non_owner_cannot_soft_delete_repository(users, repository, clients):
+    add_collaborator(repository, users["admin"], CollaboratorRole.ADMIN)
+    clients.force_authenticate(user=users["admin"])
+
+    response = clients.delete(
+        f"{repo_url(repository)}delete/",
+        {
+            "confirmation": f"{repository.owner.username}/{repository.name}",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 403
+
+    repository.refresh_from_db()
+    assert repository.deleted_at is None

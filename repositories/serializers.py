@@ -16,6 +16,7 @@ class RepositorySerializer(serializers.ModelSerializer):
             "default_branch",
             "is_archived",
         ]
+        read_only_fields = ["is_archived"]
 
 
 class CollaboratorSerializer(serializers.ModelSerializer):

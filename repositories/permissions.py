@@ -65,6 +65,9 @@ class Repo_Permission(BasePermission):
         return request.user and request.user.is_authenticated
 
     def has_object_permission(self, request, view, obj):
+        if obj.is_archived and request.method not in SAFE_METHODS:
+            return False
+
         if request.method in SAFE_METHODS:
             return can_read(request.user, obj)
 

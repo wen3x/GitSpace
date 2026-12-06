@@ -2,10 +2,12 @@ from django.urls import path
 
 from .views import (
     CreateRepository,
+    RepositoryArchive,
     RepositoryCollaborators,
     RepositoryDelete,
     RepositoryDetail,
     RepositoryList,
+    RepositoryTransfer,
     RepositoryUpdate,
 )
 
@@ -29,5 +31,15 @@ urlpatterns = [
         "<str:username>/<str:repo_name>/collaborators/",
         RepositoryCollaborators.as_view(),
         name="RepositoryCollaborators",
+    ),
+    path(
+        "<str:username>/<str:repo_name>/archive/",
+        RepositoryArchive.as_view(),
+        name="RepositoryArchive",
+    ),
+    path(
+        "<str:username>/<str:repo_name>/transfer/",
+        RepositoryTransfer.as_view(),
+        name="RepositoryTransfer",
     ),
 ]
