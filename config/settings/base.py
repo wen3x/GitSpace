@@ -6,6 +6,11 @@ from decouple import config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+REPOSITORIES_ROOT = Path(os.getenv("REPOSITORIES_ROOT", "/data/repos"))
+REPOSITORY_DELETE_DELAY_SECONDS = int(
+    os.getenv("REPOSITORY_DELETE_DELAY_SECONDS", "3600")
+)
+
 SECRET_KEY = config("SECRET_KEY")
 DEBUG = config("DEBUG", default=False, cast=bool)
 ALLOWED_HOSTS = config(
