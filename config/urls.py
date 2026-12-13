@@ -16,5 +16,6 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include("users.token_urls")),
     path("api/", include("repositories.urls")),
+    path("api/", include("repositories.git_api.urls")),
     path("api/", include("config.api_urls")),
 ]

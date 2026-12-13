@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from repositories.git_api.services import branch_exists
+
 from .models import Collaborator, Repository
 from .validators import validate_topics
 
@@ -30,6 +32,17 @@ class RepositorySerializer(serializers.ModelSerializer):
             "stars_count",
         ]
         read_only_fields = ["is_archived"]
+
+    def validate_default_branch(self, value):
+        if self.instance is None or value == self.instance.default_branch:
+            return value
+
+        if not branch_exists(self.instance, value):
+            raise serializers.ValidationError(
+                f"Branch '{value}' does not exist in this repository."
+            )
+
+        return value
 
 
 class CollaboratorSerializer(serializers.ModelSerializer):
