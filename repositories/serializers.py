@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from repositories.git_api.services import branch_exists
+from git.services import branch_exists
 
 from .models import Collaborator, Repository
 from .validators import validate_topics

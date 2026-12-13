@@ -2,7 +2,7 @@ import pygit2 as pygit
 import pytest
 from django.test import override_settings
 
-from repositories.git_api.services import (
+from git.services import (
     branch_exists,
     list_branches,
     list_tags,
