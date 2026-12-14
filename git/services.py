@@ -1,3 +1,6 @@
+import mimetypes
+from pathlib import PurePosixPath
+
 import pygit2 as pygit
 from django.http import Http404
 
@@ -12,12 +15,12 @@ def get_git_repository(repository: Repository) -> pygit.Repository:
         path = repo_path(repository)
 
         if not path.is_dir():
-            raise Http404("Git repository storage was not found.")
+            raise Http404("Git repository storage was not found.") from None
 
         git_repo = pygit.Repository(str(path))
 
         if not git_repo.is_bare:
-            raise Http404("Repository storage is not a bare Git repository.")
+            raise Http404("Repository storage is not a bare Git repository.") from None
 
         return git_repo
 
@@ -39,7 +42,7 @@ def get_accessible_repository(user, username: str, repo_name: str) -> Repository
     )
 
     if not can_read(user, repository):
-        raise Http404("Repository not found.")
+        raise Http404("Repository not found.") from None
 
     return repository
 
@@ -147,3 +150,206 @@ def branch_exists(repository: Repository, branch_name: str) -> bool:
         return False
 
     return get_branch(git_repo, branch_name) is not None
+
+
+MAX_CONTENT_SIZE = 1024 * 1024
+BINARY_CHECK_SIZE = 8 * 1024
+
+
+def normalize_git_path(path):
+    # Validate and normalize a path inside a Git repository.
+    if not isinstance(path, str):
+        raise ValueError("Invalid path")
+
+    path = path.replace("\\", "/").strip("/")
+
+    if not path:
+        return ""
+
+    parts = path.split("/")
+
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Invalid path")
+
+    return str(PurePosixPath(*parts))
+
+
+def resolve_commit(git_repo, ref=None):
+    # Resolve a Git reference to a commit.
+    if not ref:
+        ref = "HEAD"
+
+    try:
+        obj = git_repo.revparse_single(ref)
+    except (KeyError, ValueError, pygit.GitError, Http404):
+        raise Http404("Reference not found") from None
+
+    if isinstance(obj, pygit.Tag):
+        obj = obj.peel(pygit.Commit)
+
+    if not isinstance(obj, pygit.Commit):
+        raise Http404("Commit not found") from None
+
+    return obj
+
+
+def get_tree_entry(commit, path):
+    # Resolve a path inside a commit tree.
+    if not path:
+        return commit.tree
+
+    current = commit.tree
+
+    for part in path.split("/"):
+        try:
+            current = current[part]
+        except (KeyError, TypeError):
+            raise Http404("Path not found") from None
+
+        if isinstance(current, pygit.TreeEntry):
+            current = git_repo_lookup(current)  # replaced below
+
+    return current
+
+
+def git_repo_lookup(entry):
+    # Resolve a tree entry to its Git object.
+    raise NotImplementedError
+
+
+def serialize_tree_entry(entry, path=""):
+    # Serialize a tree entry into API metadata.
+    return {
+        "name": entry.name,
+        "path": path,
+        "type": "dir" if entry.type == "tree" else "file",
+        "sha": str(entry.id),
+        "mode": f"{entry.filemode:o}",
+    }
+
+
+def list_directory(tree, parent_path=""):
+    # List files and directories in a Git tree.
+    result = []
+
+    for entry in tree:
+        entry_path = f"{parent_path}/{entry.name}" if parent_path else entry.name
+
+        result.append(serialize_tree_entry(entry, entry_path))
+
+    return result
+
+
+def serialize_file(blob, path):
+    content = blob.data
+    is_binary = b"\0" in content[:BINARY_CHECK_SIZE]
+    is_large = len(content) > MAX_CONTENT_SIZE
+    truncated = is_binary or is_large
+
+    result = {
+        "name": PurePosixPath(path).name,
+        "path": path,
+        "sha": str(blob.id),
+        "size": len(content),
+        "type": "file",
+        "encoding": None if is_binary else "utf-8",
+        "truncated": truncated,
+    }
+
+    if truncated:
+        return result
+
+    result["content"] = content.decode("utf-8")
+    return result
+
+
+def get_contents(git_repo, path="", ref=None):
+    # Get directory listing or file contents.
+    try:
+        path = normalize_git_path(path)
+    except ValueError:
+        raise Http404("Invalid path") from None
+    try:
+        commit = resolve_commit(git_repo, ref)
+    except (KeyError, ValueError, pygit.GitError, Http404):
+        if not ref and not path:
+            return {
+                "type": "dir",
+                "path": "",
+                "entries": [],
+            }
+        raise Http404("Reference not found") from None
+
+    if not path:
+        return {
+            "type": "dir",
+            "path": "",
+            "entries": list_directory(commit.tree),
+        }
+
+    current = commit.tree
+    parts = path.split("/")
+
+    for index, part in enumerate(parts):
+        try:
+            entry = current[part]
+        except (KeyError, TypeError):
+            raise Http404("Path not found") from None
+
+        obj = git_repo[entry.id]
+
+        if index < len(parts) - 1:
+            if not isinstance(obj, pygit.Tree):
+                raise Http404("Not a directory") from None
+            current = obj
+            continue
+
+        if isinstance(obj, pygit.Tree):
+            return {
+                "type": "dir",
+                "path": path,
+                "entries": list_directory(obj, path),
+            }
+
+        if isinstance(obj, pygit.Blob):
+            return serialize_file(obj, path)
+
+        raise Http404("Unsupported Git object") from None
+
+    raise Http404("Path not found") from None
+
+
+def get_raw_file(git_repo, path, ref=None):
+    # Retrieve raw file bytes and MIME type.
+    path = normalize_git_path(path)
+
+    if not path:
+        raise Http404("File path required") from None
+
+    commit = resolve_commit(git_repo, ref)
+    current = commit.tree
+
+    parts = path.split("/")
+
+    for index, part in enumerate(parts):
+        try:
+            entry = current[part]
+        except (KeyError, TypeError):
+            raise Http404("File not found") from None
+
+        obj = git_repo[entry.id]
+
+        if index < len(parts) - 1:
+            if not isinstance(obj, pygit.Tree):
+                raise Http404("Not a directory") from None
+            current = obj
+            continue
+
+        if not isinstance(obj, pygit.Blob):
+            raise Http404("Not a file") from None
+
+        mime_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+
+        return obj.data, mime_type, PurePosixPath(path).name
+
+    raise Http404("File not found") from None

@@ -1,4 +1,6 @@
-from django.http import Http404
+from urllib.parse import quote
+
+from django.http import Http404, HttpResponse
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -8,7 +10,9 @@ from users.permissions import HasTokenScope
 from .services import (
     get_accessible_repository,
     get_branch,
+    get_contents,
     get_git_repository,
+    get_raw_file,
     get_reference_commit,
     list_branches,
     list_tags,
@@ -35,7 +39,6 @@ class RepositoryGitAPIView(APIView):
 class BranchListView(RepositoryGitAPIView):
     def get(self, request, username, repo_name):
         _, git_repo = self.get_git_repository()
-
         return Response(list_branches(git_repo))
 
 
@@ -65,5 +68,33 @@ class BranchDetailView(RepositoryGitAPIView):
 class TagListView(RepositoryGitAPIView):
     def get(self, request, username, repo_name):
         _, git_repo = self.get_git_repository()
-
         return Response(list_tags(git_repo))
+
+
+class ContentsView(RepositoryGitAPIView):
+    def get(self, request, username, repo_name, path=""):
+        _, git_repo = self.get_git_repository()
+
+        data = get_contents(
+            git_repo,
+            path=path,
+            ref=request.query_params.get("ref"),
+        )
+
+        return Response(data)
+
+
+class RawFileView(RepositoryGitAPIView):
+    def get(self, request, username, repo_name, path):
+        _, git_repo = self.get_git_repository()
+
+        content, mime_type, filename = get_raw_file(
+            git_repo,
+            path=path,
+            ref=request.query_params.get("ref"),
+        )
+
+        response = HttpResponse(content, content_type=mime_type)
+        response["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(filename)}"
+
+        return response
