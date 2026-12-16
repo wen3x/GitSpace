@@ -3,6 +3,8 @@ from django.urls import path
 from .views import (
     BranchDetailView,
     BranchListView,
+    CommitDetailView,
+    CommitsView,
     ContentsView,
     RawFileView,
     TagListView,
@@ -53,5 +55,15 @@ urlpatterns = [
         "repos/<str:username>/<str:repo_name>/raw/<path:path>/",
         RawFileView.as_view(),
         name="git-raw-file",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/commits/",
+        CommitsView.as_view(),
+        name="git-commits",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/commits/<str:sha>/",
+        CommitDetailView.as_view(),
+        name="git-commit-detail",
     ),
 ]

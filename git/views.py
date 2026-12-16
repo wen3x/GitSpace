@@ -1,6 +1,7 @@
 from urllib.parse import quote
 
 from django.http import Http404, HttpResponse
+from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,6 +11,8 @@ from users.permissions import HasTokenScope
 from .services import (
     get_accessible_repository,
     get_branch,
+    get_commit_detail,
+    get_commit_history,
     get_contents,
     get_git_repository,
     get_raw_file,
@@ -98,3 +101,59 @@ class RawFileView(RepositoryGitAPIView):
         response["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(filename)}"
 
         return response
+
+
+class CommitsView(RepositoryGitAPIView):
+    def get(self, request, *args, **kwargs):
+        repository, git_repo = self.get_git_repository()
+
+        ref = request.query_params.get("ref") or None
+        path = request.query_params.get("path") or None
+        page = request.query_params.get("page") or None
+
+        try:
+            per_page = int(request.query_params.get("per_page", 20))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "per_page must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            data = get_commit_history(
+                git_repo,
+                ref=ref,
+                path=path,
+                page=page,
+                per_page=per_page,
+            )
+        except ValueError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Http404:
+            # Пустой репозиторий без явно указанного ref.
+            if not ref and not page and not path:
+                return Response(
+                    {
+                        "commits": [],
+                        "next_cursor": None,
+                    }
+                )
+
+            raise
+
+        return Response(data)
+
+
+class CommitDetailView(RepositoryGitAPIView):
+    def get(self, request, *args, **kwargs):
+        _, git_repo = self.get_git_repository()
+
+        data = get_commit_detail(
+            git_repo,
+            self.kwargs["sha"],
+        )
+
+        return Response(data)

@@ -353,3 +353,87 @@ def get_raw_file(git_repo, path, ref=None):
         return obj.data, mime_type, PurePosixPath(path).name
 
     raise Http404("File not found") from None
+
+
+def serialize_commit_with_parents(commit: pygit.Commit) -> dict:
+    data = serialize_commit(commit)
+    data["parents"] = [str(parent.id) for parent in commit.parents]
+    return data
+
+
+def _path_matches(changed_path: str, path: str) -> bool:
+    return changed_path == path or changed_path.startswith(path + "/")
+
+
+def _commit_changes_path(commit: pygit.Commit, path: str) -> bool:
+    if commit.parents:
+        diff = commit.tree.diff_to_tree(commit.parents[0].tree)
+    else:
+        diff = commit.tree.diff_to_tree()
+
+    for delta in diff.deltas:
+        old_path = delta.old_file.path
+        new_path = delta.new_file.path
+
+        if _path_matches(old_path, path) or _path_matches(new_path, path):
+            return True
+
+    return False
+
+
+def get_commit_history(
+    git_repo,
+    ref=None,
+    path=None,
+    page=None,
+    per_page=20,
+):
+    if not 1 <= per_page <= 100:
+        raise ValueError("per_page must be between 1 and 100")
+
+    if path:
+        normalized_path = PurePosixPath(path)
+
+        if normalized_path.is_absolute() or ".." in normalized_path.parts:
+            raise ValueError("Invalid path")
+
+        path = str(normalized_path)
+
+    start_commit = resolve_commit(git_repo, ref)
+    sort_mode = pygit.GIT_SORT_TOPOLOGICAL | pygit.GIT_SORT_TIME
+    commits = git_repo.walk(start_commit.id, sort_mode)
+
+    result = []
+    cursor_found = page is None
+
+    for commit in commits:
+        if path and not _commit_changes_path(commit, path):
+            continue
+
+        commit_sha = str(commit.id)
+
+        if not cursor_found:
+            if commit_sha == page:
+                cursor_found = True
+            continue
+
+        result.append(commit)
+
+        if len(result) > per_page:
+            break
+
+    if not cursor_found:
+        raise ValueError("Invalid commit cursor")
+
+    has_more = len(result) > per_page
+    result = result[:per_page]
+
+    return {
+        "commits": [serialize_commit_with_parents(commit) for commit in result],
+        "next_cursor": str(result[-1].id) if has_more and result else None,
+    }
+
+
+def get_commit_detail(git_repo, sha):
+    commit = resolve_commit(git_repo, sha)
+    return serialize_commit_with_parents(commit)
