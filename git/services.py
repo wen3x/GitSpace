@@ -8,6 +8,11 @@ from repositories.models import Repository
 from repositories.permissions import can_read
 from repositories.services.storage import repo_path
 
+MAX_CONTENT_SIZE = 1024 * 1024
+BINARY_CHECK_SIZE = 8 * 1024
+MAX_DIFF_FILES = 100
+MAX_DIFF_LINES = 5000
+
 
 def get_git_repository(repository: Repository) -> pygit.Repository:
     # Open the repository's bare Git storage.
@@ -150,10 +155,6 @@ def branch_exists(repository: Repository, branch_name: str) -> bool:
         return False
 
     return get_branch(git_repo, branch_name) is not None
-
-
-MAX_CONTENT_SIZE = 1024 * 1024
-BINARY_CHECK_SIZE = 8 * 1024
 
 
 def normalize_git_path(path):
@@ -437,3 +438,162 @@ def get_commit_history(
 def get_commit_detail(git_repo, sha):
     commit = resolve_commit(git_repo, sha)
     return serialize_commit_with_parents(commit)
+
+
+def _diff_status(status):
+    statuses = {
+        pygit.GIT_DELTA_ADDED: "added",
+        pygit.GIT_DELTA_DELETED: "deleted",
+        pygit.GIT_DELTA_MODIFIED: "modified",
+        pygit.GIT_DELTA_RENAMED: "renamed",
+        pygit.GIT_DELTA_COPIED: "copied",
+        pygit.GIT_DELTA_TYPECHANGE: "typechange",
+        pygit.GIT_DELTA_UNTRACKED: "untracked",
+        pygit.GIT_DELTA_IGNORED: "ignored",
+        pygit.GIT_DELTA_CONFLICTED: "conflicted",
+    }
+    return statuses.get(status, "unknown")
+
+
+def _is_binary_delta(delta):
+    return bool(delta.flags & pygit.GIT_DIFF_FLAG_BINARY)
+
+
+def _decode_diff_text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _serialize_diff_line(line):
+    return {
+        "origin": line.origin,
+        "content": _decode_diff_text(line.content),
+        "old_lineno": line.old_lineno or None,
+        "new_lineno": line.new_lineno or None,
+    }
+
+
+def _serialize_diff_hunk(hunk, remaining_lines):
+    lines = []
+    truncated = False
+
+    for line in hunk.lines:
+        if len(lines) >= remaining_lines:
+            truncated = True
+            break
+
+        lines.append(_serialize_diff_line(line))
+
+    return {
+        "old_start": hunk.old_start,
+        "old_lines": hunk.old_lines,
+        "new_start": hunk.new_start,
+        "new_lines": hunk.new_lines,
+        "header": _decode_diff_text(hunk.header),
+        "lines": lines,
+    }, truncated
+
+
+def _get_patch_line_stats(patch):
+    additions = 0
+    deletions = 0
+
+    if _is_binary_delta(patch.delta):
+        return additions, deletions
+
+    for hunk in patch.hunks:
+        for line in hunk.lines:
+            if line.origin == "+":
+                additions += 1
+            elif line.origin == "-":
+                deletions += 1
+
+    return additions, deletions
+
+
+def serialize_diff(diff, max_files=MAX_DIFF_FILES, max_lines=MAX_DIFF_LINES):
+    diff.find_similar(flags=pygit.GIT_DIFF_FIND_RENAMES)
+
+    patches = list(diff)
+    files = []
+    remaining_lines = max_lines
+    truncated = len(patches) > max_files
+
+    for patch in patches[:max_files]:
+        delta = patch.delta
+        binary = _is_binary_delta(delta)
+        hunks = []
+
+        if not binary and remaining_lines > 0:
+            for hunk in patch.hunks:
+                serialized_hunk, hunk_truncated = _serialize_diff_hunk(
+                    hunk,
+                    remaining_lines,
+                )
+                hunks.append(serialized_hunk)
+
+                used_lines = len(serialized_hunk["lines"])
+                remaining_lines -= used_lines
+
+                if hunk_truncated:
+                    truncated = True
+                    break
+
+        elif not binary and patch.hunks:
+            truncated = True
+
+        additions, deletions = _get_patch_line_stats(patch)
+
+        old_path = delta.old_file.path or None
+        new_path = delta.new_file.path or None
+
+        if delta.status == pygit.GIT_DELTA_ADDED:
+            old_path = None
+        elif delta.status == pygit.GIT_DELTA_DELETED:
+            new_path = None
+
+        files.append(
+            {
+                "status": _diff_status(delta.status),
+                "old_path": old_path,
+                "new_path": new_path,
+                "additions": additions,
+                "deletions": deletions,
+                "binary": binary,
+                "hunks": hunks,
+            }
+        )
+
+        if remaining_lines <= 0 and not binary:
+            if len(files) < len(patches):
+                truncated = True
+            break
+
+    return {
+        "files": files,
+        "truncated": truncated,
+    }
+
+
+def get_commit_diff(git_repo, sha):
+    commit = resolve_commit(git_repo, sha)
+
+    if commit.parents:
+        diff = commit.tree.diff_to_tree(commit.parents[0].tree)
+    else:
+        # Compare the empty tree against the root commit tree.
+        empty_tree_id = git_repo.TreeBuilder().write()
+        empty_tree = git_repo.get(empty_tree_id)
+        diff = empty_tree.diff_to_tree(commit.tree)
+
+    return serialize_diff(diff)
+
+
+def get_compare_diff(git_repo, base, head):
+    base_commit = resolve_commit(git_repo, base)
+    head_commit = resolve_commit(git_repo, head)
+
+    diff = base_commit.tree.diff_to_tree(head_commit.tree)
+
+    return serialize_diff(diff)

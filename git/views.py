@@ -12,7 +12,9 @@ from .services import (
     get_accessible_repository,
     get_branch,
     get_commit_detail,
+    get_commit_diff,
     get_commit_history,
+    get_compare_diff,
     get_contents,
     get_git_repository,
     get_raw_file,
@@ -155,5 +157,45 @@ class CommitDetailView(RepositoryGitAPIView):
             git_repo,
             self.kwargs["sha"],
         )
+
+        return Response(data)
+
+
+class CommitDiffView(RepositoryGitAPIView):
+    def get(self, request, *args, **kwargs):
+        _, git_repo = self.get_git_repository()
+
+        data = get_commit_diff(
+            git_repo,
+            self.kwargs["sha"],
+        )
+
+        return Response(data)
+
+
+class CompareDiffView(RepositoryGitAPIView):
+    def get(self, request, *args, **kwargs):
+        _, git_repo = self.get_git_repository()
+
+        refs = self.kwargs["refs"].rstrip("/")
+
+        if refs.count("...") != 1:
+            return Response(
+                {"detail": "Expected compare/{base}...{head}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        base, head = refs.split("...", 1)
+
+        if not base or not head:
+            return Response(
+                {"detail": "Both base and head references are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            data = get_compare_diff(git_repo, base, head)
+        except Http404:
+            raise
 
         return Response(data)

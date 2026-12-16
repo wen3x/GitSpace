@@ -4,7 +4,9 @@ from .views import (
     BranchDetailView,
     BranchListView,
     CommitDetailView,
+    CommitDiffView,
     CommitsView,
+    CompareDiffView,
     ContentsView,
     RawFileView,
     TagListView,
@@ -65,5 +67,15 @@ urlpatterns = [
         "repos/<str:username>/<str:repo_name>/commits/<str:sha>/",
         CommitDetailView.as_view(),
         name="git-commit-detail",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/commits/<str:sha>/diff/",
+        CommitDiffView.as_view(),
+        name="git-commit-diff",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/compare/<path:refs>/",
+        CompareDiffView.as_view(),
+        name="git-compare",
     ),
 ]
