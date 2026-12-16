@@ -2,6 +2,7 @@ import mimetypes
 from pathlib import PurePosixPath
 
 import pygit2 as pygit
+from django.core.cache import cache
 from django.http import Http404
 
 from repositories.models import Repository
@@ -12,6 +13,104 @@ MAX_CONTENT_SIZE = 1024 * 1024
 BINARY_CHECK_SIZE = 8 * 1024
 MAX_DIFF_FILES = 100
 MAX_DIFF_LINES = 5000
+
+LANGUAGES_CACHE_TIMEOUT = 60 * 60
+
+LANGUAGE_BY_EXTENSION = {
+    ".py": "Python",
+    ".pyi": "Python",
+    ".pyw": "Python",
+    ".pyx": "Cython",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript",
+    ".html": "HTML",
+    ".htm": "HTML",
+    ".css": "CSS",
+    ".scss": "SCSS",
+    ".sass": "Sass",
+    ".less": "Less",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".kts": "Kotlin",
+    ".swift": "Swift",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".c": "C",
+    ".h": "C",
+    ".cc": "C++",
+    ".cpp": "C++",
+    ".cxx": "C++",
+    ".hpp": "C++",
+    ".hh": "C++",
+    ".cs": "C#",
+    ".c++": "C++",
+    ".hxx": "C++",
+    ".h++": "C++",
+    ".zig": "Zig",
+    ".nim": "Nim",
+    ".v": "V",
+    ".d": "D",
+    ".asm": "Assembly",
+    ".s": "Assembly",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".sh": "Shell",
+    ".bash": "Shell",
+    ".sql": "SQL",
+    ".json": "JSON",
+    ".yaml": "YAML",
+    ".yml": "YAML",
+    ".toml": "TOML",
+    ".xml": "XML",
+    ".md": "Markdown",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
+    ".dart": "Dart",
+    ".ex": "Elixir",
+    ".exs": "Elixir",
+    ".erl": "Erlang",
+    ".hs": "Haskell",
+    ".lua": "Lua",
+    ".pl": "Perl",
+    ".r": "R",
+    ".zsh": "Shell",
+    ".fish": "Fish",
+    ".ps1": "PowerShell",
+    ".psm1": "PowerShell",
+    ".bat": "Batchfile",
+    ".cmd": "Batchfile",
+    ".tf": "HCL",
+    ".hcl": "HCL",
+    ".nix": "Nix",
+    ".cmake": "CMake",
+    "Dockerfile": "Dockerfile",
+    ".dockerfile": "Dockerfile",
+    ".jsonc": "JSON",
+    ".json5": "JSON5",
+    ".ini": "INI",
+    ".cfg": "INI",
+    ".conf": "INI",
+    ".env": "Dotenv",
+    ".graphql": "GraphQL",
+    ".gql": "GraphQL",
+    ".proto": "Protocol Buffers",
+    ".mdx": "MDX",
+    ".rst": "reStructuredText",
+    ".tex": "TeX",
+    ".adoc": "AsciiDoc",
+    ".rmd": "RMarkdown",
+    ".jl": "Julia",
+    ".wls": "Wolfram",
+    ".f": "Fortran",
+    ".f90": "Fortran",
+    ".f95": "Fortran",
+}
 
 
 def get_git_repository(repository: Repository) -> pygit.Repository:
@@ -354,6 +453,76 @@ def get_raw_file(git_repo, path, ref=None):
         return obj.data, mime_type, PurePosixPath(path).name
 
     raise Http404("File not found") from None
+
+
+def _collect_language_stats(git_repo, tree, stats):
+    for entry in tree:
+        obj = git_repo[entry.id]
+
+        if isinstance(obj, pygit.Tree):
+            _collect_language_stats(git_repo, obj, stats)
+            continue
+
+        if not isinstance(obj, pygit.Blob):
+            continue
+
+        extension = PurePosixPath(entry.name).suffix.lower()
+        language = LANGUAGE_BY_EXTENSION.get(extension)
+
+        if language:
+            stats[language] = stats.get(language, 0) + obj.size
+
+
+def _calculate_language_stats(git_repo, commit):
+    stats = {}
+    _collect_language_stats(git_repo, commit.tree, stats)
+
+    return dict(
+        sorted(
+            stats.items(),
+            key=lambda item: (-item[1], item[0]),
+        )
+    )
+
+
+def get_languages(git_repo, repository_id):
+    try:
+        commit = resolve_commit(git_repo)
+    except Http404:
+        return {}
+
+    cache_key = f"git:languages:{repository_id}:{commit.id}"
+    cached_stats = cache.get(cache_key)
+
+    if cached_stats is not None:
+        return cached_stats
+
+    stats = _calculate_language_stats(git_repo, commit)
+
+    cache.set(
+        cache_key,
+        stats,
+        timeout=LANGUAGES_CACHE_TIMEOUT,
+    )
+
+    return stats
+
+
+def get_readme(git_repo):
+    commit = resolve_commit(git_repo)
+
+    for filename in ("README.md", "README", "readme.md"):
+        try:
+            entry = commit.tree[filename]
+        except KeyError:
+            continue
+
+        obj = git_repo[entry.id]
+
+        if isinstance(obj, pygit.Blob):
+            return obj.data
+
+    raise Http404("README not found")
 
 
 def serialize_commit_with_parents(commit: pygit.Commit) -> dict:

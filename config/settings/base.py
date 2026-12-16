@@ -221,3 +221,14 @@ LOGGING = {
         "level": LOG_LEVEL,
     },
 }
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": config(
+            "REDIS_CACHE_URL",
+            default=CELERY_BROKER_URL,
+        ),
+        "KEY_PREFIX": "gitspace",
+    },
+}

@@ -17,7 +17,9 @@ from .services import (
     get_compare_diff,
     get_contents,
     get_git_repository,
+    get_languages,
     get_raw_file,
+    get_readme,
     get_reference_commit,
     list_branches,
     list_tags,
@@ -103,6 +105,25 @@ class RawFileView(RepositoryGitAPIView):
         response["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(filename)}"
 
         return response
+
+
+class LanguagesView(RepositoryGitAPIView):
+    def get(self, request, username, repo_name):
+        repository, git_repo = self.get_git_repository()
+
+        return Response(get_languages(git_repo, repository.pk))
+
+
+class ReadmeView(RepositoryGitAPIView):
+    def get(self, request, username, repo_name):
+        _, git_repo = self.get_git_repository()
+
+        content = get_readme(git_repo)
+
+        return HttpResponse(
+            content,
+            content_type="text/plain; charset=utf-8",
+        )
 
 
 class CommitsView(RepositoryGitAPIView):

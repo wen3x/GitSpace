@@ -8,7 +8,9 @@ from .views import (
     CommitsView,
     CompareDiffView,
     ContentsView,
+    LanguagesView,
     RawFileView,
+    ReadmeView,
     TagListView,
 )
 
@@ -77,5 +79,15 @@ urlpatterns = [
         "repos/<str:username>/<str:repo_name>/compare/<path:refs>/",
         CompareDiffView.as_view(),
         name="git-compare",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/languages/",
+        LanguagesView.as_view(),
+        name="git-languages",
+    ),
+    path(
+        "repos/<str:username>/<str:repo_name>/readme/",
+        ReadmeView.as_view(),
+        name="git-readme",
     ),
 ]
