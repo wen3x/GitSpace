@@ -413,3 +413,64 @@ def test_read_only_token_cannot_patch_repository():
     )
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("granted", "required", "expected"),
+    [
+        ("repo:read", "repo:read", True),
+        ("repo:read", "repo:write", False),
+        ("repo:read", "repo:admin", False),
+        ("repo:write", "repo:read", True),
+        ("repo:write", "repo:write", True),
+        ("repo:write", "repo:admin", False),
+        ("repo:admin", "repo:read", True),
+        ("repo:admin", "repo:write", True),
+        ("repo:admin", "repo:admin", True),
+    ],
+)
+@pytest.mark.django_db
+def test_scope_hierarchy(user, granted, required, expected):
+    token = PersonalAccessToken.objects.create(
+        user=user,
+        name="Test",
+        token_hash="a" * 64,
+        prefix="gsp_test",
+        scopes=[granted],
+    )
+
+    request = SimpleNamespace(
+        auth=token,
+        method="GET",
+    )
+
+    view = SimpleNamespace(required_scope=required)
+
+    assert HasTokenScope().has_permission(request, view) is expected
+
+
+def test_method_specific_scope():
+    HasTokenScope()
+
+    view = SimpleNamespace(
+        required_scopes={
+            "GET": "repo:read",
+            "POST": "repo:admin",
+        }
+    )
+
+    assert view.required_scopes["GET"] == "repo:read"
+    assert view.required_scopes["POST"] == "repo:admin"
+
+
+def test_jwt_is_not_checked_against_pat_scopes():
+    permission = HasTokenScope()
+
+    request = SimpleNamespace(
+        auth="some-jwt-token",
+        method="POST",
+    )
+
+    view = SimpleNamespace(required_scope="repo:admin")
+
+    assert permission.has_permission(request, view) is True

@@ -64,6 +64,7 @@ class PersonalAccessToken(models.Model):
     SCOPES = (
         "repo:read",
         "repo:write",
+        "repo:admin",
         "user:read",
     )
 

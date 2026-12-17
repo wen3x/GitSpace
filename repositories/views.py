@@ -31,7 +31,8 @@ User = get_user_model()
 class CreateRepository(CreateAPIView):
     queryset = Repository.objects.all()
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:write"
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
@@ -39,7 +40,8 @@ class CreateRepository(CreateAPIView):
 
 class RepositoryList(ListAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:read"
 
     def get_queryset(self):
         return Repository.objects.filter(
@@ -50,7 +52,8 @@ class RepositoryList(ListAPIView):
 
 class RepositoryDetail(RetrieveAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [Repo_Permission]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:read"
 
     def get_object(self):
         obj = get_object_or_404(
@@ -80,7 +83,8 @@ class RepositoryUpdate(UpdateAPIView):
 
 
 class RepositoryArchive(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:admin"
 
     def post(self, request, username, repo_name):
         return self.set_archive_status(
@@ -199,7 +203,8 @@ class RepositoryTransfer(APIView):
 
 class RepositoryDelete(DestroyAPIView):
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:admin"
 
     def get_object(self):
         obj = get_object_or_404(
@@ -241,7 +246,12 @@ class RepositoryDelete(DestroyAPIView):
 
 
 class RepositoryCollaborators(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = {
+        "GET": "repo:read",
+        "POST": "repo:admin",
+        "DELETE": "repo:admin",
+    }
 
     def get_repository(self, username, repo_name):
         return get_object_or_404(
@@ -339,7 +349,12 @@ class RepositoryCollaborators(APIView):
 
 
 class RepositoryStar(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = {
+        "GET": "repo:read",
+        "POST": "repo:write",
+        "DELETE": "repo:write",
+    }
 
     def get_repository(self, username, repo_name):
         repository = get_object_or_404(
@@ -406,7 +421,8 @@ class RepositoryStar(APIView):
 
 
 class StarredRepositories(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasTokenScope]
+    required_scope = "repo:read"
 
     def get(self, request):
         repositories = (
