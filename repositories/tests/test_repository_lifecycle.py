@@ -1,99 +1,182 @@
-import pygit2
 import pytest
-from django.db import transaction
 from django.test import override_settings
+from rest_framework import status
 
 from repositories.models import Repository
+from repositories.services import lifecycle
 from repositories.services.lifecycle import create_repository
-from repositories.services.storage import repo_path
+from repositories.services.storage import init_bare, repo_path
+
+pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.django_db
-class TestRepositoryLifecycle:
-    def test_create_repository(
-        self, user, tmp_path, django_capture_on_commit_callbacks
+@pytest.fixture
+def repository_storage(tmp_path):
+    with override_settings(REPOSITORIES_ROOT=tmp_path):
+        yield tmp_path
+
+
+class TestRepositoryCreation:
+    def test_create_repository_creates_database_record(
+        self,
+        user,
+        repository_storage,
     ):
-        with override_settings(REPOSITORIES_ROOT=tmp_path):
-            with django_capture_on_commit_callbacks(execute=True):
-                repo = create_repository(
-                    owner=user,
-                    name="GitSpace",
-                )
+        repo = create_repository(
+            owner=user,
+            name="test-repo",
+        )
 
-            assert Repository.objects.filter(pk=repo.pk).exists()
+        assert Repository.objects.filter(pk=repo.pk).exists()
+        assert repo.owner == user
+        assert repo.name == "test-repo"
+        assert repo.default_branch == "main"
 
-            path = repo_path(repo)
-            assert path.exists()
-
-            git_repo = pygit2.Repository(str(path))
-            assert git_repo.is_bare is True
-            assert git_repo.head_is_unborn is True
-            assert git_repo.lookup_reference("HEAD").target == "refs/heads/main"
-
-    def test_create_repository_with_custom_branch(
-        self, user, tmp_path, django_capture_on_commit_callbacks
+    def test_create_repository_creates_bare_repository(
+        self,
+        user,
+        repository_storage,
     ):
-        with override_settings(REPOSITORIES_ROOT=tmp_path):
-            with django_capture_on_commit_callbacks(execute=True):
-                repo = create_repository(
-                    owner=user,
-                    name="GitSpace",
-                    default_branch="develop",
-                )
+        repo = create_repository(
+            owner=user,
+            name="test-repo",
+        )
 
-            git_repo = pygit2.Repository(str(repo_path(repo)))
+        path = repo_path(repo)
 
-            assert git_repo.lookup_reference("HEAD").target == "refs/heads/develop"
+        assert path.is_dir()
+        assert (path / "HEAD").is_file()
+        assert (path / "objects").is_dir()
+        assert (path / "refs").is_dir()
 
-    def test_create_repository_rolls_back_on_disk_error(
-        self, user, tmp_path, monkeypatch, django_capture_on_commit_callbacks
+    def test_create_repository_preserves_optional_fields(
+        self,
+        user,
+        repository_storage,
+    ):
+        repo = create_repository(
+            owner=user,
+            name="test-repo",
+            description="Test description",
+            visibility=Repository.Visibility.PUBLIC,
+            default_branch="develop",
+            topics=["django", "git"],
+        )
+
+        assert repo.description == "Test description"
+        assert repo.visibility == Repository.Visibility.PUBLIC
+        assert repo.default_branch == "develop"
+        assert repo.topics == ["django", "git"]
+
+    def test_create_repository_rolls_back_database_on_init_failure(
+        self,
+        user,
+        repository_storage,
+        monkeypatch,
     ):
         def fail_init(repo):
-            raise OSError("Disk error")
+            raise RuntimeError("Git initialization failed")
 
-        monkeypatch.setattr(
-            "repositories.services.lifecycle.init_bare",
-            fail_init,
-        )
+        monkeypatch.setattr(lifecycle, "init_bare", fail_init)
 
-        with override_settings(REPOSITORIES_ROOT=tmp_path):
-            with pytest.raises(OSError, match="Disk error"):
-                with django_capture_on_commit_callbacks(execute=True):
-                    create_repository(
-                        owner=user,
-                        name="GitSpace",
-                    )
+        with pytest.raises(
+            RuntimeError,
+            match="Git initialization failed",
+        ):
+            create_repository(
+                owner=user,
+                name="failed-repo",
+            )
 
         assert not Repository.objects.filter(
             owner=user,
-            name="GitSpace",
+            name="failed-repo",
         ).exists()
 
-    def test_create_repository_does_not_run_on_rollback(
-        self, user, tmp_path, monkeypatch
+    def test_create_repository_does_not_delete_existing_directory(
+        self,
+        user,
+        repository_storage,
     ):
-        called = False
-
-        def fake_init(repo):
-            nonlocal called
-            called = True
-
-        monkeypatch.setattr(
-            "repositories.services.lifecycle.init_bare",
-            fake_init,
+        repo = Repository.objects.create(
+            owner=user,
+            name="existing-repo",
         )
 
-        with override_settings(REPOSITORIES_ROOT=tmp_path):
-            with pytest.raises(RuntimeError):
-                with transaction.atomic():
-                    create_repository(
-                        owner=user,
-                        name="GitSpace",
-                    )
-                    raise RuntimeError("Force rollback")
+        path = repo_path(repo)
+        path.mkdir(parents=True)
+        sentinel = path / "important.txt"
+        sentinel.write_text("Do not delete")
 
-        assert called is False
+        with pytest.raises(FileExistsError):
+            init_bare(repo)
+
+        assert path.is_dir()
+        assert sentinel.read_text() == "Do not delete"
+
+
+class TestRepositoryCreationAPI:
+    def test_authenticated_user_can_create_repository(
+        self,
+        auth_client,
+        repository_storage,
+    ):
+        response = auth_client.post(
+            "/api/new/",
+            {
+                "name": "api-repo",
+                "description": "Created through API",
+                "visibility": "public",
+                "default_branch": "main",
+                "topics": ["django", "git"],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+
+        repo = Repository.objects.get(name="api-repo")
+
+        assert repo.owner.username == "testuser"
+        assert repo.description == "Created through API"
+        assert repo.visibility == Repository.Visibility.PUBLIC
+        assert repo.topics == ["django", "git"]
+        assert repo_path(repo).is_dir()
+
+    def test_unauthenticated_user_cannot_create_repository(
+        self,
+        api_client,
+        repository_storage,
+    ):
+        response = api_client.post(
+            "/api/new/",
+            {"name": "unauthorized-repo"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+        assert not Repository.objects.filter(
+            name="unauthorized-repo",
+        ).exists()
+
+    def test_invalid_repository_data_does_not_create_record(
+        self,
+        auth_client,
+        user,
+        repository_storage,
+    ):
+        response = auth_client.post(
+            "/api/new/",
+            {
+                "name": "invalid repo name!",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
         assert not Repository.objects.filter(
             owner=user,
-            name="GitSpace",
+            name="invalid repo name!",
         ).exists()

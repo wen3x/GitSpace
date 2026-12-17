@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from repositories.models import Repository
-from repositories.services.storage import delete_repo_dir, init_bare, repo_path
+from repositories.services.storage import init_bare, repo_path
 from repositories.tasks import delete_repository_directory
 
 logger = logging.getLogger(__name__)
@@ -16,35 +16,21 @@ def create_repository(
     owner,
     name: str,
     default_branch: str = "main",
+    description: str = "",
+    visibility: str = Repository.Visibility.PRIVATE,
+    topics: list[str] | None = None,
 ) -> Repository:
     with transaction.atomic():
         repo = Repository.objects.create(
             owner=owner,
             name=name,
             default_branch=default_branch,
+            description=description,
+            visibility=visibility,
+            topics=topics or [],
         )
 
-        def create_on_disk():
-            try:
-                init_bare(repo)
-            except Exception:
-                logger.exception(
-                    "Failed to initialize repository %s on disk",
-                    repo.pk,
-                )
-
-                try:
-                    delete_repo_dir(repo)
-                except Exception:
-                    logger.exception(
-                        "Failed to clean up repository directory %s",
-                        repo.pk,
-                    )
-
-                Repository.objects.filter(pk=repo.pk).delete()
-                raise
-
-        transaction.on_commit(create_on_disk)
+        init_bare(repo)
 
     return repo
 

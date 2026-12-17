@@ -36,17 +36,18 @@ def init_bare(repo: Repository) -> pygit2.Repository:
 
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    git_repo = pygit2.init_repository(
-        str(path),
-        bare=True,
-        initial_head=repo.default_branch,
-        flags=(
-            pygit2.enums.RepositoryInitFlag.MKPATH
-            | pygit2.enums.RepositoryInitFlag.NO_REINIT
-        ),
-    )
+    path.mkdir()
 
-    return git_repo
+    try:
+        return pygit2.init_repository(
+            str(path),
+            bare=True,
+            initial_head=repo.default_branch,
+            flags=pygit2.enums.RepositoryInitFlag.NO_REINIT,
+        )
+    except Exception:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
 
 
 def delete_repo_dir(repo: Repository) -> None:

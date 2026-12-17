@@ -2,7 +2,6 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.generics import (
     CreateAPIView,
@@ -15,6 +14,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from repositories.services.lifecycle import (
+    create_repository,
+    soft_delete_repository,
+)
 from users.permissions import HasTokenScope
 
 from .models import Collaborator, Repository, Star
@@ -31,11 +34,14 @@ User = get_user_model()
 class CreateRepository(CreateAPIView):
     queryset = Repository.objects.all()
     serializer_class = RepositorySerializer
-    permission_classes = [IsAuthenticated, HasTokenScope]
-    required_scope = "repo:write"
+    permission_classes = [IsAuthenticated]
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        repository = create_repository(
+            owner=self.request.user,
+            **serializer.validated_data,
+        )
+        serializer.instance = repository
 
 
 class RepositoryList(ListAPIView):
@@ -241,8 +247,7 @@ class RepositoryDelete(DestroyAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def perform_destroy(self, instance):
-        instance.deleted_at = timezone.now()
-        instance.save(update_fields=["deleted_at"])
+        soft_delete_repository(instance)
 
 
 class RepositoryCollaborators(APIView):
